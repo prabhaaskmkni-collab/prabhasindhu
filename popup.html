@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Scrapey</title>
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Scrapey</span>
+    </div>
+    <div class="header-right">
+      <div id="userProfile" class="user-profile hidden">
+        <span class="user-icon" aria-hidden="true">👤</span>
+        <span id="userEmail" class="user-email" title="Logged in account"></span>
+        <button type="button" id="logoutBtn" class="logout-btn" title="Sign out">Sign out</button>
+      </div>
+      <span class="status" id="status">idle</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Authentication Section -->
+    <section id="authSection" class="auth-section">
+      <div class="auth-card">
+        <div class="auth-header">
+          <div class="auth-logo-badge">⚡</div>
+          <h2 id="authTitle" class="auth-title">Sign in to Scrapey</h2>
+          <p id="authSubtitle" class="auth-subtitle">Unlock unlimited web scraping & lead extraction</p>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" id="tabSignIn">Sign In</button>
+          <button type="button" class="auth-tab" id="tabSignUp">Create Account</button>
+        </div>
+
+        <form id="authForm" novalidate>
+          <div class="field-row">
+            <label for="authEmail">Email address</label>
+            <input id="authEmail" type="email" placeholder="name@company.com" autocomplete="email" required />
+            <div id="emailStatusBadge" class="email-status-badge hidden"></div>
+          </div>
+
+          <div class="field-row">
+            <label for="authPassword">Password</label>
+            <div class="input-with-btn">
+              <input id="authPassword" type="password" placeholder="Enter your password" autocomplete="current-password" required />
+              <button type="button" id="togglePasswordBtn" class="ghost-btn icon-btn" title="Toggle password visibility">👁</button>
+            </div>
+          </div>
+
+          <div id="confirmPasswordRow" class="field-row hidden">
+            <label for="authConfirmPassword">Confirm Password</label>
+            <input id="authConfirmPassword" type="password" placeholder="Re-enter your password" autocomplete="new-password" />
+          </div>
+
+          <p id="authErrorMsg" class="auth-error-msg hidden"></p>
+
+          <button type="submit" id="authSubmitBtn" class="primary-btn auth-submit-btn">Sign In</button>
+        </form>
+
+        <div class="auth-divider">
+          <span>or test instantly</span>
+        </div>
+
+        <button type="button" id="quickDemoBtn" class="secondary-btn demo-btn">
+          <span>⚡ Quick Demo Login</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Scraping Workspace (Shown when authenticated) -->
+    <div id="mainApp" class="main-app hidden">
+      <section class="mode-row" role="tablist" aria-label="Extraction mode">
+        <button class="mode-btn active" data-mode="tables">Tables</button>
+        <button class="mode-btn" data-mode="links">Links</button>
+        <button class="mode-btn" data-mode="images">Images</button>
+        <button class="mode-btn" data-mode="meta">Page info</button>
+        <button class="mode-btn" data-mode="leads">Leads</button>
+        <button class="mode-btn" data-mode="custom">Custom</button>
+      </section>
+
+      <section id="customPanel" class="custom-panel hidden">
+        <div class="field-row">
+          <label for="selectorInput">CSS selector (optional)</label>
+          <div class="input-with-btn">
+            <input id="selectorInput" type="text" placeholder="e.g. .product-card h2, div, p" />
+            <button id="pickBtn" class="ghost-btn" title="Click to pick an element on the page">Pick&nbsp;on&nbsp;page</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <label for="keywordInput">Keyword / Designation search (optional)</label>
+          <div class="input-with-btn">
+            <input id="keywordInput" type="text" placeholder="e.g. graphic designing, CEO, Engineer, pricing" />
+            <button id="clearKeywordBtn" class="ghost-btn" title="Clear keyword">Clear</button>
+          </div>
+        </div>
+        <div class="quick-tags">
+          <span class="tag-label">Suggestions:</span>
+          <button type="button" class="tag-btn" data-tag="CEO">CEO</button>
+          <button type="button" class="tag-btn" data-tag="Engineer">Engineer</button>
+          <button type="button" class="tag-btn" data-tag="Graphic Design">Graphic Design</button>
+          <button type="button" class="tag-btn" data-tag="Manager">Manager</button>
+          <button type="button" class="tag-btn" data-tag="Doctor">Doctor</button>
+        </div>
+        <div class="field-row inline" style="margin-top: 8px;">
+          <label for="fieldSelect">Grab</label>
+          <select id="fieldSelect">
+            <option value="text">Text</option>
+            <option value="html">Inner HTML</option>
+            <option value="attr">Attribute…</option>
+          </select>
+          <input id="attrInput" type="text" placeholder="attribute name (e.g. href)" class="hidden" />
+        </div>
+      </section>
+
+      <div class="option-row">
+        <label class="toggle-label" title="Scroll down to trigger lazy loading and dynamic content before extracting">
+          <input type="checkbox" id="autoScrollCheck" />
+          <span>Auto-scroll page first (triggers lazy loading)</span>
+        </label>
+      </div>
+
+      <button id="scrapeBtn" class="primary-btn">Scrape this page</button>
+
+      <section id="resultMeta" class="result-meta hidden"></section>
+
+      <section id="filterRow" class="filter-row hidden">
+        <div class="search-input-wrap">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input id="tableFilterInput" type="text" placeholder="Filter preview results…" />
+          <button id="clearFilterBtn" class="clear-search-btn hidden" title="Clear filter">✕</button>
+        </div>
+        <span id="filterCountBadge" class="filter-badge hidden"></span>
+      </section>
+
+      <section id="resultArea" class="result-area hidden">
+        <div class="result-table-wrap">
+          <table id="resultTable"></table>
+        </div>
+      </section>
+
+      <section id="exportRow" class="export-row hidden">
+        <button id="exportCsv" class="secondary-btn">Export CSV</button>
+        <button id="exportJson" class="secondary-btn">Export JSON</button>
+        <button id="copyJson" class="ghost-btn">Copy JSON</button>
+      </section>
+
+      <p id="errorMsg" class="error-msg hidden"></p>
+    </div>
+  </main>
+
+  <footer>
+    <span id="pageUrl" class="page-url"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
