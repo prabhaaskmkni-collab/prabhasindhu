@@ -642,6 +642,7 @@ function renderTable(columns, rows) {
   columns.forEach((c) => {
     const th = document.createElement("th");
     th.textContent = c;
+    th.setAttribute("data-col", c);
     headRow.appendChild(th);
   });
   thead.appendChild(headRow);
@@ -652,9 +653,17 @@ function renderTable(columns, rows) {
     const tr = document.createElement("tr");
     columns.forEach((c) => {
       const td = document.createElement("td");
-      const val = row[c];
-      td.textContent = val === undefined || val === null ? "" : String(val);
-      td.title = td.textContent;
+      const rawVal = row[c];
+      const strVal = rawVal === undefined || rawVal === null ? "" : String(rawVal).trim();
+      td.setAttribute("data-col", c);
+      if (!strVal) {
+        td.textContent = "—";
+        td.classList.add("empty-cell");
+        td.title = "Not available";
+      } else {
+        td.textContent = strVal;
+        td.title = strVal;
+      }
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
@@ -820,7 +829,7 @@ async function scrape() {
           leads.push(ld);
         }
       });
-      const columns = ["Name", "Current Position/Role", "Phone Number", "Email", "Address"];
+      const columns = ["Name", "Email", "Phone Number", "Current Position/Role", "Address"];
       showResults(columns, leads, `Extracted ${leads.length} lead${leads.length === 1 ? "" : "s"}.`);
     } else if (state.mode === "custom") {
       const selector = els.selectorInput.value.trim();
@@ -843,14 +852,24 @@ async function scrape() {
       if (errObj) {
         showError(errObj.error);
       } else {
-        const rows = flat.map((item, idx) => ({ ...item, index: idx }));
+        const rows = flat.map((item, idx) => ({
+          index: idx + 1,
+          selector: item.selector || "",
+          value: item.value || "",
+          "Phone Number": item["Phone Number"] || "",
+          "Email": item.Email || "",
+          "Address": item.Address || ""
+        }));
+        const hasFallback = flat.some((item) => item && item.usedFallback);
         const label = selector && keyword
-          ? `Matched ${rows.length} element${rows.length === 1 ? "" : "s"} for "${selector}" containing "${keyword}".`
+          ? (hasFallback
+              ? `Found ${rows.length} element${rows.length === 1 ? "" : "s"} matching "${keyword}" across page.`
+              : `Matched ${rows.length} element${rows.length === 1 ? "" : "s"} for "${selector}" containing "${keyword}".`)
           : selector
           ? `Matched ${rows.length} element${rows.length === 1 ? "" : "s"} for "${selector}".`
           : `Found ${rows.length} element${rows.length === 1 ? "" : "s"} matching "${keyword}".`;
         showResults(
-          ["index", "selector", "value"],
+          ["index", "selector", "value", "Phone Number", "Email", "Address"],
           rows,
           label
         );
@@ -1149,3 +1168,13 @@ if (els.logoutBtn) {
     els.customPanel.classList.toggle("hidden", state.mode !== "custom");
   }
 })();
+
+// Open external links reliably in a new browser tab from extension popup
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[href^='http']");
+  if (a && a.href) {
+    e.preventDefault();
+    chrome.tabs.create({ url: a.href });
+  }
+});
+

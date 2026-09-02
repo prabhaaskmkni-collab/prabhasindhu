@@ -32,7 +32,18 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-.brand { display: flex; align-items: center; gap: 8px; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.brand:hover {
+  opacity: 0.85;
+}
 
 .brand-mark {
   width: 14px;
@@ -372,6 +383,32 @@ table#resultTable td {
 }
 table#resultTable tr:hover td { background: rgba(94, 234, 212, 0.06); }
 
+table#resultTable td[data-col="Name"], table#resultTable th[data-col="Name"] {
+  min-width: 100px;
+  max-width: 150px;
+}
+table#resultTable td[data-col="Email"], table#resultTable th[data-col="Email"] {
+  min-width: 130px;
+  max-width: 220px;
+}
+table#resultTable td[data-col="Phone Number"], table#resultTable th[data-col="Phone Number"] {
+  min-width: 110px;
+  max-width: 150px;
+}
+table#resultTable td[data-col="Current Position/Role"], table#resultTable th[data-col="Current Position/Role"] {
+  min-width: 120px;
+  max-width: 190px;
+}
+table#resultTable td[data-col="Address"], table#resultTable th[data-col="Address"] {
+  min-width: 120px;
+  max-width: 220px;
+}
+
+.empty-cell {
+  color: var(--text-dim) !important;
+  opacity: 0.6;
+}
+
 .export-row {
   display: flex;
   gap: 6px;
@@ -390,6 +427,10 @@ table#resultTable tr:hover td { background: rgba(94, 234, 212, 0.06); }
 footer {
   border-top: 1px solid var(--line);
   padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .page-url {
@@ -399,7 +440,30 @@ footer {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: block;
+  flex: 1;
+}
+
+.site-link {
+  font-size: 10px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+  font-family: var(--mono);
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.site-link:hover {
+  text-decoration: underline;
+  opacity: 0.85;
+}
+
+.auth-site-link-wrap {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.auth-site-link-wrap .site-link {
+  font-size: 11px;
 }
 
 /* ---------- Authentication View ---------- */

@@ -1,7 +1,6 @@
 // Scrapey content script. Injected on demand via chrome.scripting.executeScript,
 // never runs automatically, and does nothing until the popup calls into it.
 (function () {
-  if (window.__scrapeyInjected) return;
   window.__scrapeyInjected = true;
 
   function absUrl(u) {
@@ -27,12 +26,17 @@
       }
     } catch (e) {}
 
-    const all = root.querySelectorAll ? Array.from(root.querySelectorAll("*")) : [];
-    for (const el of all) {
-      if (el.shadowRoot) {
-        results.push(...querySelectorAllDeep(selector, el.shadowRoot));
+    // Only traverse custom elements / shadow hosts if present
+    try {
+      if (root.querySelectorAll) {
+        const shadowHosts = root.querySelectorAll(":not(:defined)");
+        for (const el of shadowHosts) {
+          if (el.shadowRoot) {
+            results.push(...querySelectorAllDeep(selector, el.shadowRoot));
+          }
+        }
       }
-    }
+    } catch (e) {}
     return results;
   }
 
@@ -82,14 +86,25 @@
     const trimmed = p.trim();
     if (yearRangeRegex.test(trimmed)) return false;
     if (zipPlus4Regex.test(trimmed)) return false;
-    if (/^(order|sku|ref|code|zip|room|version|v|id|page|item|copy|©|\(c\)|copyright|table)[\s#:]/i.test(fullContext.trim())) return false;
+    if (/^(order|sku|ref|code|zip|room|version|v|id|page|item|copy|©|\(c\)|copyright|table|dimension|width|height|size)[\s#:]/i.test(fullContext.trim())) return false;
+
+    // Filter out image dimensions like 1600x900 or 1920x1080
+    if (/\b\d{3,4}\s*x\s*\d{3,4}\b/i.test(fullContext)) return false;
+
+    // Reject social media / URL profile IDs
+    if (/facebook\.com|twitter\.com|instagram\.com|linkedin\.com|youtube\.com|pinterest\.com|id=\d+|profile\.php/i.test(fullContext)) return false;
 
     const digits = trimmed.replace(/\D/g, "");
     if (digits.length < 7 || digits.length > 15) return false;
     if (/^(\d)\1+$/.test(digits)) return false;
 
+    // Reject plain unformatted numbers > 10 digits without '+' prefix or delimiters (e.g. 100064038911882)
+    if (!trimmed.startsWith('+') && !/[-.\s()+]/.test(trimmed) && digits.length > 10) {
+      return false;
+    }
+
     // Reject plain 8-digit or 9-digit unformatted numbers without any phone delimiters or country codes unless context matches tel
-    if (!/[-.\s()+]/.test(trimmed) && digits.length < 10 && !/tel|phone|contact|call|mobile|fax/i.test(fullContext)) {
+    if (!/[-.\s()+]/.test(trimmed) && digits.length < 10 && !/tel|phone|contact|call|mobile|fax|whatsapp/i.test(fullContext)) {
       return false;
     }
 
@@ -97,18 +112,25 @@
   }
 
   function findEmails(text) {
-    if (!text) return [];
-    const matches = text.match(emailRegex) || [];
-    return Array.from(new Set(matches.map((e) => e.trim())));
+    if (!text || typeof text !== "string") return [];
+    const localEmailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi;
+    const matches = text.match(localEmailRegex) || [];
+    return Array.from(new Set(matches.map((e) => e.trim()))).filter((e) => {
+      if (/\.(png|jpg|jpeg|gif|svg|webp|bmp|ico)$/i.test(e)) return false;
+      if (/^(user|name|test|example|someone|demo|dummy|username|yourname|email|info|support)@example\.(com|org|net)$/i.test(e)) return false;
+      if (/^(sentry|webpack|git|npm|core-js|polyfill|runtime|bootstrap|jquery)@/i.test(e)) return false;
+      return true;
+    });
   }
 
   function findPhones(text) {
-    if (!text) return [];
-    const matches = text.match(phoneCandidateRegex) || [];
+    if (!text || typeof text !== "string") return [];
+    const localPhoneRegex = /(?:\+?\d{1,4}[-.\s]?)?(?:\(?\d{2,5}\)?[-.\s]?)?\d{3,5}[-.\s]?\d{3,5}/g;
+    const matches = text.match(localPhoneRegex) || [];
     const valid = new Set();
     matches.forEach((p) => {
       const idx = text.indexOf(p);
-      const ctx = idx !== -1 ? text.slice(Math.max(0, idx - 20), Math.min(text.length, idx + p.length + 20)) : "";
+      const ctx = idx !== -1 ? text.slice(Math.max(0, idx - 25), Math.min(text.length, idx + p.length + 25)) : "";
       if (isValidPhone(p, ctx)) {
         valid.add(p.trim());
       }
@@ -486,16 +508,23 @@
     // Emails
     const emails = new Set();
     querySelectorAllDeep('a[href^="mailto:"]').forEach((a) => {
-      const mail = a.getAttribute('href').replace(/^mailto:/i, "").split("?")[0].trim();
-      if (mail) emails.add(mail);
+      const hrefMail = a.getAttribute('href').replace(/^mailto:/i, "").split("?")[0].trim();
+      const textMail = cleanText(a);
+      const textEmails = findEmails(textMail);
+      const bestMail = textEmails[0] || hrefMail;
+      if (bestMail && !/\.(png|jpg|jpeg|gif|svg)$/i.test(bestMail)) emails.add(bestMail);
     });
     findEmails(document.body ? document.body.innerText : "").forEach((e) => emails.add(e));
 
     // Phones
     const phones = new Set();
     querySelectorAllDeep('a[href^="tel:"]').forEach((a) => {
-      const tel = a.getAttribute('href').replace(/^tel:/i, "").trim();
-      if (tel) phones.add(tel);
+      const hrefTel = a.getAttribute('href').replace(/^tel:/i, "").trim();
+      const textTel = cleanText(a);
+      const textPhones = findPhones(textTel);
+      const bestTextPhone = textPhones[0] || (isValidPhone(textTel) ? textTel : "");
+      if (bestTextPhone) phones.add(bestTextPhone);
+      if (hrefTel && isValidPhone(hrefTel)) phones.add(hrefTel);
     });
     findPhones(document.body ? document.body.innerText : "").forEach((p) => phones.add(p));
 
@@ -537,6 +566,44 @@
     const cleanSel = (selector || "").trim();
     const cleanKw = (keywordFilter || "").trim();
 
+    // Collect page-level fallback contact info
+    const headerSelector = 'header, nav, [class*="header"]:not(html):not(body), [class*="topbar"]:not(html):not(body), [class*="top-bar"]:not(html):not(body), [class*="top_header"]:not(html):not(body), [class*="contact-info"]:not(html):not(body), [class*="contact_bar"]:not(html):not(body), [id*="header"]:not(html):not(body)';
+    const pageEmails = new Set();
+    querySelectorAllDeep('a[href^="mailto:"]').forEach((a) => {
+      const hrefMail = a.getAttribute("href").replace(/^mailto:/i, "").split("?")[0].trim();
+      const textMail = cleanText(a);
+      const textEmails = findEmails(textMail);
+      const bestMail = textEmails[0] || hrefMail;
+      if (bestMail && !/\.(png|jpg|jpeg|gif|svg)$/i.test(bestMail)) pageEmails.add(bestMail);
+    });
+
+    const pagePhones = new Set();
+    querySelectorAllDeep('a[href^="tel:"]').forEach((a) => {
+      const hrefTel = a.getAttribute("href").replace(/^tel:/i, "").trim();
+      const textTel = cleanText(a);
+      const textPhones = findPhones(textTel);
+      const bestTextPhone = textPhones[0] || (isValidPhone(textTel) ? textTel : "");
+      if (bestTextPhone) pagePhones.add(bestTextPhone);
+      if (hrefTel && isValidPhone(hrefTel)) pagePhones.add(hrefTel);
+    });
+
+    const headerElements = querySelectorAllDeep(headerSelector);
+    headerElements.forEach((el) => {
+      if (/^(script|style|svg|noscript)$/i.test(el.tagName)) return;
+      const txt = cleanText(el);
+      findEmails(txt).forEach((e) => pageEmails.add(e));
+      findPhones(txt).forEach((p) => pagePhones.add(p));
+    });
+
+    findEmails(document.body ? document.body.innerText : "").forEach((e) => pageEmails.add(e));
+    findPhones(document.body ? document.body.innerText : "").forEach((p) => pagePhones.add(p));
+
+    const pageAddresses = findAddresses();
+
+    const defaultEmail = Array.from(pageEmails)[0] || "";
+    const defaultPhone = Array.from(pagePhones)[0] || "";
+    const defaultAddress = pageAddresses[0] || "";
+
     if (cleanSel) {
       try {
         nodes = querySelectorAllDeep(cleanSel);
@@ -545,25 +612,109 @@
       }
     } else if (cleanKw) {
       // If no selector is provided but keyword is given, search across content elements
-      nodes = querySelectorAllDeep('h1, h2, h3, h4, h5, h6, p, span, li, td, th, div, article, section, a, b, strong')
+      const candidateElements = querySelectorAllDeep('h1, h2, h3, h4, h5, h6, p, li, td, th, div, article, section, a, b, strong')
         .filter((el) => {
           const txt = cleanText(el);
           return txt.length > 1 && txt.length < 500 && intelligentTextMatch(cleanKw, txt);
         });
+
+      // Filter out redundant ancestor/container nodes if the leaf node has the exact same matching text
+      nodes = candidateElements.filter((el) => {
+        const hasMatchingChild = candidateElements.some((child) => child !== el && el.contains(child) && cleanText(child) === cleanText(el));
+        return !hasMatchingChild;
+      });
     } else {
       return [{ error: "Enter a CSS selector, pick an element, or enter a keyword to search." }];
     }
 
-    const items = nodes.map((el, i) => {
+    const items = [];
+    const seenItems = new Set();
+
+    nodes.forEach((el) => {
       let value;
       if (field === "html") value = el.innerHTML.trim();
       else if (field === "attr") value = el.getAttribute(attrName || "href") || "";
       else value = cleanText(el);
-      return { index: i, selector: cssPath(el), value };
+
+      if (cleanKw && cleanSel && !intelligentTextMatch(cleanKw, value)) {
+        return;
+      }
+
+      // Check local container for contextual contact info
+      const container = el.closest('tr, li, .card, .profile, [class*="box"], [class*="widget"], [class*="section"], section, article, div') || el.parentElement;
+      const containerText = container ? cleanText(container) : "";
+
+      const localMailto = container ? container.querySelector('a[href^="mailto:"]') : null;
+      const localEmail = localMailto ? localMailto.getAttribute("href").replace(/^mailto:/i, "").split("?")[0].trim() : (findEmails(containerText)[0] || defaultEmail);
+
+      const localTel = container ? container.querySelector('a[href^="tel:"]') : null;
+      const localPhone = localTel ? localTel.getAttribute("href").replace(/^tel:/i, "").trim() : (findPhones(containerText)[0] || defaultPhone);
+
+      const localAddrs = extractAddressesFromText(containerText);
+      const localAddress = localAddrs[0] || defaultAddress;
+
+      const sel = cssPath(el);
+      const dedupKey = `${sel}|${value}`;
+      if (!seenItems.has(dedupKey)) {
+        seenItems.add(dedupKey);
+        items.push({
+          index: items.length,
+          selector: sel,
+          value,
+          "Phone Number": localPhone,
+          "Email": localEmail,
+          "Address": localAddress
+        });
+      }
     });
 
-    if (cleanKw && cleanSel) {
-      return items.filter((item) => intelligentTextMatch(cleanKw, item.value));
+    // Smart Fallback: If both selector and keyword were provided, but the selector had 0 matches for the keyword,
+    // automatically search page-wide for the keyword so the user is never stranded with 0 results.
+    if (items.length === 0 && cleanKw && cleanSel) {
+      const candidateElements = querySelectorAllDeep('h1, h2, h3, h4, h5, h6, p, li, td, th, div, article, section, a, b, strong')
+        .filter((el) => {
+          const txt = cleanText(el);
+          return txt.length > 1 && txt.length < 500 && intelligentTextMatch(cleanKw, txt);
+        });
+
+      const fallbackNodes = candidateElements.filter((el) => {
+        const hasMatchingChild = candidateElements.some((child) => child !== el && el.contains(child) && cleanText(child) === cleanText(el));
+        return !hasMatchingChild;
+      });
+
+      fallbackNodes.forEach((el) => {
+        let value;
+        if (field === "html") value = el.innerHTML.trim();
+        else if (field === "attr") value = el.getAttribute(attrName || "href") || "";
+        else value = cleanText(el);
+
+        const container = el.closest('tr, li, .card, .profile, [class*="box"], [class*="widget"], [class*="section"], section, article, div') || el.parentElement;
+        const containerText = container ? cleanText(container) : "";
+
+        const localMailto = container ? container.querySelector('a[href^="mailto:"]') : null;
+        const localEmail = localMailto ? localMailto.getAttribute("href").replace(/^mailto:/i, "").split("?")[0].trim() : (findEmails(containerText)[0] || defaultEmail);
+
+        const localTel = container ? container.querySelector('a[href^="tel:"]') : null;
+        const localPhone = localTel ? localTel.getAttribute("href").replace(/^tel:/i, "").trim() : (findPhones(containerText)[0] || defaultPhone);
+
+        const localAddrs = extractAddressesFromText(containerText);
+        const localAddress = localAddrs[0] || defaultAddress;
+
+        const sel = cssPath(el);
+        const dedupKey = `${sel}|${value}`;
+        if (!seenItems.has(dedupKey)) {
+          seenItems.add(dedupKey);
+          items.push({
+            index: items.length,
+            selector: sel,
+            value,
+            "Phone Number": localPhone,
+            "Email": localEmail,
+            "Address": localAddress,
+            usedFallback: true
+          });
+        }
+      });
     }
 
     return items;
@@ -836,28 +987,84 @@
       return intelligentTextMatch(targetQuery, combined);
     }
 
-    // Collect all emails across DOM
-    const pageEmails = new Set();
-    querySelectorAllDeep('a[href^="mailto:"]').forEach((a) => {
-      const mail = a.getAttribute('href').replace(/^mailto:/i, "").split("?")[0].trim();
-      if (mail) pageEmails.add(mail);
-    });
-    findEmails(document.body ? document.body.innerText : "").forEach((e) => pageEmails.add(e));
-    findEmails(document.documentElement ? document.documentElement.outerHTML : "").forEach((e) => pageEmails.add(e));
+    // Identify clean brand / site name
+    const rawSiteName = location.hostname.replace(/^www\./i, "").split(".")[0];
+    const ogSiteName = document.querySelector('meta[property="og:site_name"]')?.getAttribute("content");
+    const logoEl = document.querySelector('.logo, [class*="logo"], [id*="logo"], .navbar-brand, .site-title');
+    const logoAltOrText = logoEl ? (logoEl.getAttribute("alt") || cleanText(logoEl)) : "";
+    const siteTitle = (document.title || "").trim();
 
-    // Collect all phones across DOM
-    const pagePhones = new Set();
-    querySelectorAllDeep('a[href^="tel:"]').forEach((a) => {
-      const tel = a.getAttribute('href').replace(/^tel:/i, "").trim();
-      if (tel) pagePhones.add(tel);
+    const candidateBrand = ogSiteName || logoAltOrText || siteTitle || rawSiteName;
+    const cleanBrand = candidateBrand.split(/[-|–•:,]/)[0].trim().replace(/\.(com|site|org|net|io|in|co)$/i, "");
+    const formattedSiteName = formatPersonName(cleanBrand || rawSiteName);
+
+    const headerSelector = 'header, nav, [class*="header"]:not(html):not(body), [class*="topbar"]:not(html):not(body), [class*="top-bar"]:not(html):not(body), [class*="top_header"]:not(html):not(body), [class*="contact-info"]:not(html):not(body), [class*="contact_bar"]:not(html):not(body), [id*="header"]:not(html):not(body)';
+
+    // Collect all emails across DOM (prioritizing header / contact areas)
+    const pageEmails = new Set();
+    const headerEmails = new Set();
+
+    querySelectorAllDeep('a[href^="mailto:"]').forEach((a) => {
+      const hrefMail = a.getAttribute("href").replace(/^mailto:/i, "").split("?")[0].trim();
+      const textMail = cleanText(a);
+      const textEmails = findEmails(textMail);
+      const bestMail = textEmails[0] || hrefMail;
+      if (bestMail && !/\.(png|jpg|jpeg|gif|svg)$/i.test(bestMail)) {
+        const isHeader = a.closest(headerSelector) !== null;
+        if (isHeader) headerEmails.add(bestMail);
+        pageEmails.add(bestMail);
+      }
     });
+
+    // Collect all phones across DOM (prioritizing header / contact areas)
+    const pagePhones = new Set();
+    const headerPhones = new Set();
+
+    querySelectorAllDeep('a[href^="tel:"]').forEach((a) => {
+      const hrefTel = a.getAttribute("href").replace(/^tel:/i, "").split("?")[0].trim();
+      const textTel = cleanText(a);
+      const textPhones = findPhones(textTel);
+      const bestTextPhone = textPhones[0] || (isValidPhone(textTel) ? textTel : "");
+
+      const isHeader = a.closest(headerSelector) !== null;
+
+      // Prioritize visible text phone displayed on screen
+      if (bestTextPhone) {
+        if (isHeader) headerPhones.add(bestTextPhone);
+        pagePhones.add(bestTextPhone);
+      }
+      if (hrefTel && isValidPhone(hrefTel)) {
+        if (isHeader && !bestTextPhone) headerPhones.add(hrefTel);
+        pagePhones.add(hrefTel);
+      }
+    });
+
+    const headerElements = querySelectorAllDeep(headerSelector);
+    headerElements.forEach((el) => {
+      if (/^(script|style|svg|noscript)$/i.test(el.tagName)) return;
+      const txt = cleanText(el);
+      findEmails(txt).forEach((e) => {
+        headerEmails.add(e);
+        pageEmails.add(e);
+      });
+      findPhones(txt).forEach((p) => {
+        headerPhones.add(p);
+        pagePhones.add(p);
+      });
+    });
+
+    findEmails(document.body ? document.body.innerText : "").forEach((e) => pageEmails.add(e));
+    if (document.documentElement) {
+      findEmails(document.documentElement.outerHTML.replace(/<[^>]+>/g, " ")).forEach((e) => pageEmails.add(e));
+    }
+
     findPhones(document.body ? document.body.innerText : "").forEach((p) => pagePhones.add(p));
 
     const pageEmailList = Array.from(pageEmails);
     const pagePhoneList = Array.from(pagePhones);
+    const headerEmailList = Array.from(headerEmails);
+    const headerPhoneList = Array.from(headerPhones);
     const pageAddressList = findAddresses();
-    const rawSiteName = location.hostname.replace(/^www\./i, "").split(".")[0];
-    const formattedSiteName = formatPersonName(rawSiteName);
 
     function addLead(name, phone, email, position, contextText = "", address = "") {
       name = (name || "").trim();
@@ -866,12 +1073,12 @@
       position = (position || "").trim();
       address = (address || "").trim();
 
-      // Clean placeholder names
-      if (/^(phone|email|contact|address|details|website|directions|share|save|call|open|closed|pitch us|call us|visit us)$/i.test(name)) name = "";
+      // Clean placeholder / generic words
+      if (/^(phone|email|contact|address|details|website|directions|share|save|call|open|closed|pitch us|call us|visit us|read more|view more|click here|submit|menu|home)$/i.test(name)) name = "";
       if (/^(phone|tel|call|contact)$/i.test(phone)) phone = "";
       if (/^(email|mailto|mail)$/i.test(email)) email = "";
 
-      // If name is still empty or domain name, infer a better name from email or context
+      // If name is empty or domain name, infer a better name from email or site name
       if (!name || name.toLowerCase().includes(location.hostname.toLowerCase())) {
         if (email) {
           name = inferNameFromEmail(email, formattedSiteName);
@@ -880,7 +1087,7 @@
         }
       }
 
-      // If position is empty, infer from context, heading, email username, or site category
+      // If position is empty, infer from context or email username
       if (!position) {
         position = inferRoleFromContext(email, contextText, contextText, document.title);
       }
@@ -890,10 +1097,22 @@
         address = pageAddressList[0];
       }
 
-      if (!name && !phone && !email && !position) return;
+      // Must have at least a contact method (email or phone)
+      if (!email && !phone) return;
 
       if (targetQuery && !matchesQuery(position, `${name} ${contextText}`)) {
         return;
+      }
+
+      // Enrich existing company lead if it already exists rather than duplicating with incomplete info
+      if (name.toLowerCase() === formattedSiteName.toLowerCase()) {
+        const existingCompany = results.find((r) => r.Name.toLowerCase() === formattedSiteName.toLowerCase());
+        if (existingCompany) {
+          if (!existingCompany.Email && email) existingCompany.Email = email;
+          if (!existingCompany["Phone Number"] && phone) existingCompany["Phone Number"] = phone;
+          if (!existingCompany.Address && address) existingCompany.Address = address;
+          return;
+        }
       }
 
       const key = `${name.toLowerCase()}|${phone}|${email.toLowerCase()}`;
@@ -902,14 +1121,29 @@
 
       results.push({
         "Name": name,
-        "Current Position/Role": position,
-        "Phone Number": phone,
         "Email": email,
+        "Phone Number": phone,
+        "Current Position/Role": position,
         "Address": address
       });
     }
 
-    // Strategy 1: Google Maps / Local Search Listings (Resilient attribute selectors)
+    // Step 1: PRIMARY COMPANY LEAD (Top Priority if domain has contact info)
+    const primaryEmail = headerEmailList[0] || pageEmailList[0] || "";
+    const primaryPhone = headerPhoneList[0] || pagePhoneList[0] || "";
+    if ((primaryEmail || primaryPhone) && !targetQuery) {
+      const primaryRole = inferRoleFromContext(primaryEmail, document.title, "", document.title);
+      addLead(
+        formattedSiteName,
+        primaryPhone,
+        primaryEmail,
+        primaryRole || "Company Contact",
+        document.title,
+        pageAddressList[0] || ""
+      );
+    }
+
+    // Step 2: Google Maps / Local Search Listings
     if (location.host.includes("google.") && (location.pathname.includes("/maps") || location.href.includes("maps"))) {
       const cards = querySelectorAllDeep('div.Nv2pk, [role="feed"] > div, [role="article"], div[aria-label], a[href*="/maps/place/"]');
       cards.forEach((card) => {
@@ -961,7 +1195,7 @@
       if (results.length > 0) return results;
     }
 
-    // Strategy 2: JSON-LD / Schema.org Microdata
+    // Step 3: JSON-LD / Schema.org Microdata
     const scripts = querySelectorAllDeep('script[type="application/ld+json"]');
     scripts.forEach((script) => {
       try {
@@ -993,7 +1227,9 @@
               position = position ? `${position} at ${org}` : org;
             }
 
-            addLead(name, phone, email, position, JSON.stringify(item), address);
+            if (email || phone || name) {
+              addLead(name, phone, email, position, JSON.stringify(item), address);
+            }
           }
 
           if (item["@graph"] && Array.isArray(item["@graph"])) {
@@ -1005,21 +1241,23 @@
       } catch (e) {}
     });
 
-    // Strategy 3: Card / Profile Containers
-    const cardSelectors = [
-      ".card", ".profile", ".team-member", ".team-card", ".member-card",
-      ".person", ".contact-card", ".listing-item", ".user-card",
-      "[class*='profile']", "[class*='member']", "[class*='contact']",
-      "[class*='person']", "[class*='listing']", "article", "tr"
+    // Step 4: Qualified Team & Person Cards (Strict validation to exclude empty service/blog cards)
+    const personCardSelectors = [
+      ".team-member", ".team-card", ".member-card", ".person", ".person-card",
+      ".author-card", ".speaker-card", ".profile-card", ".employee-card",
+      "[class*='team-member']", "[class*='team_member']", "[class*='team-item']",
+      "[itemprop='employee']", "[itemprop='author']", "[itemprop='founder']",
+      "[class*='author-box']", "[class*='speaker-box']", "[class*='doctor-card']",
+      "[class*='agent-card']", "[class*='executive-card']"
     ];
 
-    const cardElements = querySelectorAllDeep(cardSelectors.join(","))
+    const personCards = querySelectorAllDeep(personCardSelectors.join(","))
       .filter((el) => {
         const txt = cleanText(el);
-        return txt.length > 10 && txt.length < 1500;
+        return txt.length > 5 && txt.length < 1500;
       });
 
-    cardElements.forEach((card) => {
+    personCards.forEach((card) => {
       const text = cleanText(card);
 
       const mailtoLink = card.querySelector('a[href^="mailto:"]');
@@ -1031,41 +1269,51 @@
       const nameEl = card.querySelector('h1, h2, h3, h4, h5, .name, [class*="name"], [itemprop="name"], b, strong');
       const name = nameEl ? cleanText(nameEl) : "";
 
-      const desigEl = card.querySelector('.designation, .job-title, .title, .subtitle, [class*="designation"], [class*="title"], [itemprop="jobTitle"]');
+      const desigEl = card.querySelector('.designation, .job-title, .title, .subtitle, [class*="designation"], [class*="title"], [class*="position"], [itemprop="jobTitle"]');
       let title = desigEl ? cleanText(desigEl) : "";
 
-      const posEl = card.querySelector('.role, .position, .company, .organization, [class*="role"], [class*="position"], [class*="company"]');
-      let orgRole = posEl ? cleanText(posEl) : "";
-
-      if (!title || !orgRole) {
-        const parts = text.split(/[\n•|–-]/).map((s) => s.trim()).filter(Boolean);
-        for (const part of parts) {
-          if (!title && /\b(designer|manager|developer|engineer|lead|head|director|ceo|cto|cfo|vp|founder|president|specialist|consultant|officer)\b/i.test(part) && part !== name) {
-            title = part;
-          } else if (!orgRole && /\b(at |inc|llc|corp|company|solutions|technologies|group|team|role|position|works)\b/i.test(part) && part !== name && part !== title) {
-            orgRole = part;
-          }
-        }
-      }
-
-      let position = title;
-      if (orgRole) {
-        if (position && !orgRole.toLowerCase().includes(position.toLowerCase())) {
-          position = `${position} at ${orgRole}`;
-        } else if (!position) {
-          position = orgRole;
-        }
-      }
-
-      const cardAddrs = extractAddressesFromText(text);
-      const address = cardAddrs[0] || "";
-
-      if (name || phone || email || position) {
-        addLead(name, phone, email, position, text, address);
+      // A person card must have a name AND at least an email or phone
+      if (name && (email || phone)) {
+        const cardAddrs = extractAddressesFromText(text);
+        const address = cardAddrs[0] || pageAddressList[0] || "";
+        addLead(name, phone || primaryPhone, email || primaryEmail, title || inferRoleFromContext(email, "", text, document.title), text, address);
       }
     });
 
-    // Strategy 3.5: Targeted DOM search for specific designation matches
+    // Step 5: Departmental & Discovered Mailto Contacts
+    if (!targetQuery) {
+      const mailtoAnchors = querySelectorAllDeep('a[href^="mailto:"]');
+      mailtoAnchors.forEach((a) => {
+        const mail = a.getAttribute('href').replace(/^mailto:/i, "").split("?")[0].trim();
+        if (!mail || /\.(png|jpg|jpeg|gif|svg)$/i.test(mail)) return;
+
+        const container = a.closest('.elementor-widget, .wp-block, [class*="box"], [class*="card"], [class*="col"], [class*="contact"], [class*="widget"], [class*="info"], section, div') || a.parentElement;
+        const containerText = container ? cleanText(container) : "";
+        const localPhones = findPhones(containerText);
+        const localHeadings = container ? querySelectorAllDeep('h1, h2, h3, h4, h5, h6, b, strong, .title', container).map(cleanText) : [];
+        const heading = localHeadings.find((h) => h.length > 2 && h.length < 80 && !/^(email|phone|contact|address)$/i.test(h)) || "";
+        const localAddrs = extractAddressesFromText(containerText);
+        const addr = localAddrs[0] || pageAddressList[0] || "";
+
+        const name = inferNameFromEmail(mail, formattedSiteName);
+        const role = inferRoleFromContext(mail, heading, containerText, document.title);
+        const phone = localPhones[0] || primaryPhone || "";
+
+        addLead(name, phone, mail, role, containerText, addr);
+      });
+
+      // Ensure all collected emails exist in results
+      pageEmailList.forEach((e) => {
+        const existing = results.find((r) => r.Email && r.Email.toLowerCase() === e.toLowerCase());
+        if (!existing) {
+          const name = inferNameFromEmail(e, formattedSiteName);
+          const role = inferRoleFromContext(e, "", "", document.title);
+          addLead(name, primaryPhone, e, role, name, pageAddressList[0] || "");
+        }
+      });
+    }
+
+    // Step 6: Targeted query matches (when user filters by designation)
     if (targetQuery) {
       const candidateElements = querySelectorAllDeep('h1, h2, h3, h4, h5, h6, p, span, div, li, td, b, strong, a')
         .filter((el) => {
@@ -1084,10 +1332,10 @@
         const name = nameEl && nameEl !== el ? cleanText(nameEl) : (matchingTitle || formattedSiteName);
         const emails = findEmails(containerText);
         const phones = findPhones(containerText);
-        const email = emails[0] || pageEmailList[0] || "";
-        const phone = phones[0] || pagePhoneList[0] || "";
+        const email = emails[0] || primaryEmail || "";
+        const phone = phones[0] || primaryPhone || "";
         const addrs = extractAddressesFromText(containerText);
-        const address = addrs[0] || "";
+        const address = addrs[0] || pageAddressList[0] || "";
 
         if (name || email || phone) {
           addLead(name, phone, email, matchingTitle, containerText, address);
@@ -1095,57 +1343,17 @@
       });
     }
 
-    // Strategy 4: Page emails & phones contextual mapping (with local widget headings and addresses)
-    if (!targetQuery) {
-      const mailtoAnchors = querySelectorAllDeep('a[href^="mailto:"]');
-      mailtoAnchors.forEach((a) => {
-        const mail = a.getAttribute('href').replace(/^mailto:/i, "").split("?")[0].trim();
-        if (!mail) return;
-        const container = a.closest('.elementor-widget, .wp-block, [class*="box"], [class*="card"], [class*="col"], [class*="contact"], [class*="widget"], [class*="info"], section, div') || a.parentElement;
-        const containerText = container ? cleanText(container) : "";
-        const localPhones = findPhones(containerText);
-        const localHeadings = container ? querySelectorAllDeep('h1, h2, h3, h4, h5, h6, b, strong, .title', container).map(cleanText) : [];
-        const heading = localHeadings.find((h) => h.length > 2 && h.length < 80 && !/^(email|phone|contact|address)$/i.test(h)) || "";
-        const localAddrs = extractAddressesFromText(containerText);
-        const addr = localAddrs[0] || pageAddressList[0] || "";
+    // Step 7: Sort so Primary Company Lead is first, followed by leads with Email & Phone
+    results.sort((a, b) => {
+      const aIsPrimary = a.Name.toLowerCase() === formattedSiteName.toLowerCase() && (!primaryEmail || a.Email.toLowerCase() === primaryEmail.toLowerCase());
+      const bIsPrimary = b.Name.toLowerCase() === formattedSiteName.toLowerCase() && (!primaryEmail || b.Email.toLowerCase() === primaryEmail.toLowerCase());
+      if (aIsPrimary && !bIsPrimary) return -1;
+      if (!aIsPrimary && bIsPrimary) return 1;
 
-        const name = inferNameFromEmail(mail, formattedSiteName);
-        const role = inferRoleFromContext(mail, heading, containerText, document.title);
-        const phone = localPhones[0] || pagePhoneList[0] || "";
-
-        addLead(name, phone, mail, role, containerText, addr);
-      });
-
-      pageEmailList.forEach((e) => {
-        const existing = results.find((r) => r.Email.toLowerCase() === e.toLowerCase());
-        if (!existing) {
-          const name = inferNameFromEmail(e, formattedSiteName);
-          const role = inferRoleFromContext(e, "", "", document.title);
-          addLead(name, pagePhoneList[0] || "", e, role, name, pageAddressList[0] || "");
-        }
-      });
-    }
-
-    // Strategy 5: Universal Fallback
-    if (results.length === 0 && !targetQuery) {
-      const headings = querySelectorAllDeep('h1, h2, h3, h4, .name, strong')
-        .map(cleanText)
-        .filter((t) => t.length > 2 && t.length < 60 && !/^(contact|about|home|menu|search|navigation|footer|phone|email|address)$/i.test(t));
-
-      const maxCount = Math.max(pageEmailList.length, pagePhoneList.length, headings.length);
-      for (let i = 0; i < Math.min(maxCount, 50); i++) {
-        const name = headings[i] || formattedSiteName;
-        const role = inferRoleFromContext(pageEmailList[i] || "", headings[i] || "", "", document.title);
-        addLead(
-          name,
-          pagePhoneList[i] || "",
-          pageEmailList[i] || "",
-          role,
-          headings[i] || "",
-          pageAddressList[0] || ""
-        );
-      }
-    }
+      const aScore = (a.Email ? 2 : 0) + (a["Phone Number"] ? 1 : 0);
+      const bScore = (b.Email ? 2 : 0) + (b["Phone Number"] ? 1 : 0);
+      return bScore - aScore;
+    });
 
     return results;
   }
