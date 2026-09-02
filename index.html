@@ -23,6 +23,10 @@
       --font-mono: 'JetBrains Mono', monospace;
     }
 
+    html {
+      scroll-behavior: smooth;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
@@ -56,9 +60,9 @@
 
     /* Navigation */
     header {
-      padding: 24px 0;
+      padding: 20px 0;
       border-bottom: 1px solid var(--line);
-      background: rgba(9, 13, 20, 0.8);
+      background: rgba(9, 13, 20, 0.85);
       backdrop-filter: blur(12px);
       position: sticky;
       top: 0;
@@ -69,6 +73,24 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .nav-links a {
+      color: var(--text-dim);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 0.15s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--accent);
     }
 
     .brand {
@@ -330,9 +352,11 @@
         <span class="brand-title">Scrapey</span>
         <span class="brand-badge">v1.0.0</span>
       </a>
-      <a href="scrapey.zip" class="btn-primary" download style="padding: 8px 18px; font-size: 13px;">
-        ⬇ Download ZIP
-      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#install">Installation</a>
+        <a href="https://oddinfotech.com" target="_blank" rel="noopener noreferrer">Odd Infotech ↗</a>
+      </nav>
     </div>
   </header>
 
@@ -344,8 +368,8 @@
         Extract tables, links, high-res images, contact leads, and exact physical addresses from any web page. Export instantly to clean CSV or JSON.
       </p>
       <div class="cta-group">
-        <a href="scrapey.zip" class="btn-primary" download>
-          <span>⬇ Download Scrapey Extension</span>
+        <a href="scrapey.zip" class="btn-primary" download id="downloadZipBtn">
+          <span>⬇ Download ZIP</span>
         </a>
         <a href="#install" class="btn-secondary">
           <span>📖 Installation Guide</span>
@@ -353,7 +377,7 @@
       </div>
     </section>
 
-    <section class="features container">
+    <section id="features" class="features container">
       <div class="grid">
         <div class="card">
           <span class="card-icon">👥</span>
@@ -403,7 +427,7 @@
         <div class="step-card">
           <div class="step-num">1</div>
           <h4>Download & Unzip</h4>
-          <p>Click the <a href="scrapey.zip" download style="color: var(--accent);">Download ZIP</a> button and extract the folder to your computer.</p>
+          <p>Click the <strong>Download ZIP</strong> button above and extract the folder to your computer.</p>
         </div>
 
         <div class="step-card">
